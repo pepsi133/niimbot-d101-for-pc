@@ -3,6 +3,7 @@
 import random
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,9 @@ from niimbot_d101.render import Label, to_page
 
 DRIVER = Path(__file__).parent.parent / "driver"
 
-pytestmark = pytest.mark.skipif(not shutil.which("cc"), reason="needs a C compiler")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32" or not shutil.which("cc"), reason="needs Linux and a C compiler"
+)
 
 
 @pytest.fixture(scope="session")
