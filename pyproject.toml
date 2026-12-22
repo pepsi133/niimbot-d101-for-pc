@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "niimbot-d101"
+version = "0.1.0.dev0"
+description = "Print text and images on a NIIMBOT D101 label printer over Bluetooth"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = ["pillow>=10.1"]
+
+[project.optional-dependencies]
+qr = ["qrcode>=7.4"]
+excel = ["openpyxl>=3.1"]
+dev = ["pytest>=8", "openpyxl>=3.1", "qrcode>=7.4"]
+
+[project.scripts]
+niimbot-d101 = "niimbot_d101.cli:main"
+
+[tool.ruff]
+line-length = 100
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/niimbot_d101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,9 @@
+[Unit]
+Description=Printer application for the NIIMBOT D101
+
+[Service]
+ExecStart=@BINDIR@/niimbot-d101-app server
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+.env
+.env.*
+*.key
+*.pem
+.ai_local/
+__pycache__/
+.venv/
+/dist/
+/driver/niimbot-d101-app
+/driver/niimbot-d101-app-test
+/driver/test_d101
