@@ -19,16 +19,21 @@ Get-ChildItem $target -Recurse -File | Unblock-File
 New-Item 'HKLM:\SOFTWARE\niimbot-d101-app' -Force | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\niimbot-d101-app' port 8101 -Type DWord
 
-# Start it at each logon, and now. Explorer starts it without administrator rights.
-Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' niimbot-d101 "`"$target\niimbot-d101-service.exe`""
-if (Get-Process explorer -ErrorAction SilentlyContinue) { explorer.exe "$target\niimbot-d101-service.exe" }
-else { Start-Process "$target\niimbot-d101-service.exe" }
+# Start it at each logon, and now, as the logged-in user without administrator rights. A task starts at
+# once. Windows starts the programs of the registry key Run later, and one after another.
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' niimbot-d101 -ErrorAction SilentlyContinue	# version 0.1.0
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit 0 -MultipleInstances Parallel -Priority 5
+Register-ScheduledTask niimbot-d101 -Force -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn) `
+    -Action (New-ScheduledTaskAction "$target\niimbot-d101-service.exe") `
+    -Principal (New-ScheduledTaskPrincipal -GroupId S-1-5-32-545 -RunLevel Limited) | Out-Null
+Start-ScheduledTask niimbot-d101
 $ready = $false
 for ($i = 0; $i -lt 40 -and -not $ready; $i++) {
     Start-Sleep -Milliseconds 500
     try { $ready = (Invoke-WebRequest $url.Replace('/ipp/print/label', '/') -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200 } catch { }
 }
-if (-not $ready) { throw 'The driver does not start. Is another program using port 8101?' }
+if (-not $ready) { throw 'The driver does not start. Are you logged in at the computer? Is another program using port 8101?' }
 
 if ((& $app printers) -notcontains 'label') {
     $device = & $app devices | Where-Object { $_ -like 'd101://*' } | Select-Object -First 1
