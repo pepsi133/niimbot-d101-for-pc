@@ -46,6 +46,7 @@ For Windows 11 on x64. The driver uses the IPP driver of Windows, so there is no
 1. Pair the printer in **Settings > Bluetooth & devices** (see the main `README.md`).
 2. Build it with Visual Studio 2022 or its Build Tools, with "Desktop development with C++":
    `powershell -ExecutionPolicy Bypass -File driver\windows\build.ps1`
+   This also builds current versions of zlib, libpng and libjpeg-turbo, and takes about 4 minutes.
 3. Open PowerShell with "Run as administrator", and run
    `powershell -ExecutionPolicy Bypass -File driver\windows\out\install.ps1`
 
@@ -79,8 +80,8 @@ installer while you are logged in at the computer.
 - For copies with `submit`, use `-o copies=N`. PAPPL 1.3.1 ignores `-n N`.
 - `lp -n N file.png` prints one label, because CUPS passes a PNG or JPEG file on without the count.
   Documents from programs are not affected.
-- The Windows build uses old versions of libpng and zlib, because PAPPL takes them from NuGet. Do not send it PNG files from
-  sources that you do not trust.
+- Small text in a picture gets blurry if the driver scales it. Make the picture as large as the label (399x200 dots for
+  50x25mm), save it with a resolution of 203 dpi, and use `-o print-scaling=none`.
 
 ## Test
 

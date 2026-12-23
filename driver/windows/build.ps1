@@ -1,5 +1,5 @@
 # Builds the driver for Windows x64 into driver\windows\out. Needs Visual Studio 2022 (or its Build Tools)
-# with "Desktop development with C++".
+# with "Desktop development with C++" and its CMake tools.
 param([switch]$Test)	# also build niimbot-d101-app-test.exe, which accepts a fake printer
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +41,47 @@ if (-not (Test-Path $source)) { Expand-Archive "$work\pappl.zip" $work }
 $vcnet = "$source\vcnet"
 Invoke-Tool "$work\nuget.exe" restore "$vcnet\packages.config" -PackagesDirectory "$vcnet\packages" `
     -Source https://api.nuget.org/v3/index.json -NonInteractive
+# NuGet has only old versions of zlib, libpng and libjpeg-turbo, with known security bugs. Build the
+# current ones, and put them in the place of the old ones.
+$new = "$work\new"
+Get-Checked 'https://github.com/madler/zlib/archive/refs/tags/v1.3.2.zip' `
+    "$work\zlib.zip" '31fd9fee98812abcf147d0e103bc4d2f983c35a8d7a807a328a299f3a74e0050'
+Get-Checked 'https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.zip' `
+    "$work\libpng.zip" '6fd97a1e5e2ac55cec0a538a9800a351eb3844086736291844ebd12db72ba433'
+Get-Checked 'https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.2.zip' `
+    "$work\libjpeg.zip" 'fc8a5f329110052a1661528541e96dc4d77fcd9b0d02df32d679433b7a077ffa'
+$zlib = "$work\zlib-1.3.2"
+$libpng = "$work\libpng-1.6.59"
+$libjpeg = "$work\libjpeg-turbo-3.2.2"
+foreach ($name in 'zlib', 'libpng', 'libjpeg') {
+    if (-not (Test-Path (Get-Variable $name -ValueOnly))) { Expand-Archive "$work\$name.zip" $work }
+}
+New-Item -ItemType Directory -Force "$new\bin", "$new\lib", "$new\include" | Out-Null
+Push-Location $zlib
+Invoke-Tool nmake /nologo /f win32\Makefile.msc SHAREDLIB=zlib.dll IMPLIB=zdll.lib zlib.dll
+Copy-Item zlib.dll "$new\bin"
+Copy-Item zdll.lib "$new\lib\zlib.lib"
+Copy-Item zlib.h, zconf.h "$new\include"
+Pop-Location
+
+function Build-Library($folder) {
+    Invoke-Tool cmake -S $folder -B "$folder\out" -G 'NMake Makefiles' -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$new" @args
+    Invoke-Tool cmake --build "$folder\out"
+    Invoke-Tool cmake --install "$folder\out"
+}
+Build-Library $libpng -DPNG_STATIC=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF `
+    "-DZLIB_INCLUDE_DIR=$new\include" "-DZLIB_LIBRARY=$new\lib\zlib.lib"
+Build-Library $libjpeg -DENABLE_STATIC=OFF -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF
+
+$old = Get-ChildItem "$vcnet\packages" -Recurse -File |
+    Where-Object { $_.Extension -eq '.h' -or $_.FullName -match '\\x64\\(v142\\)?Release\\' }
+foreach ($file in 'zlib.dll', 'zlib.lib', 'zlib.h', 'zconf.h', 'libpng16.dll', 'libpng16.lib', 'png.h', 'pngconf.h',
+    'pnglibconf.h', 'jpeg62.dll', 'jpeg.lib', 'jpeglib.h', 'jmorecfg.h', 'jconfig.h', 'jerror.h') {
+    $source_file = Get-ChildItem $new -Recurse -File -Filter $file | Select-Object -First 1
+    $targets = @($old | Where-Object Name -eq $file)
+    if (-not $source_file -or -not $targets) { throw "Cannot replace $file" }
+    $targets | ForEach-Object { Copy-Item $source_file.FullName $_.FullName -Force }
+}
 Invoke-Tool msbuild "$vcnet\libpappl1.vcxproj" /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 `
     /p:PlatformToolset=v143
 
@@ -77,11 +118,10 @@ $repo = Split-Path $driver
 Copy-Item "$repo\LICENSE", "$repo\NOTICE", "$PSScriptRoot\THIRD-PARTY.txt" $out
 Copy-Item "$source\LICENSE" "$out\licenses\pappl-and-cups.txt"
 Copy-Item "$source\NOTICE" "$out\licenses\pappl-notice.txt"
-Copy-Item (Get-ChildItem "$vcnet\packages\libjpeg*\build\native\LICENSE.md") "$out\licenses\libjpeg-turbo.txt"
-Get-Checked 'https://raw.githubusercontent.com/pnggroup/libpng/v1.6.30/LICENSE' `
-    "$out\licenses\libpng.txt" '970a16966696bc6032e43b528c9953e8a90e1471f26494e13cc9c8995297a102'
-Get-Checked 'https://raw.githubusercontent.com/madler/zlib/v1.2.11/README' `
-    "$out\licenses\zlib.txt" '7960b6b1cc63e619abb77acaea5427159605afee8c8b362664f4effc7d7f7d15'
+Copy-Item "$zlib\LICENSE" "$out\licenses\zlib.txt"
+Copy-Item "$libpng\LICENSE" "$out\licenses\libpng.txt"
+Copy-Item "$libjpeg\LICENSE.md" "$out\licenses\libjpeg-turbo.txt"
+Copy-Item "$libjpeg\README.ijg" "$out\licenses\libjpeg-turbo-ijg.txt"
 Get-Checked 'https://raw.githubusercontent.com/libressl/openbsd/957b416fcc0cd2f7270c0e5bd46531fc0cf752aa/src/lib/libssl/LICENSE' `
     "$out\licenses\libressl.txt" '9853507b8821c3f277aa60bf554eade41441ef06b2df538d247183ad28789b7f'
 Get-ChildItem $out | Select-Object Name, Length

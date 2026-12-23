@@ -141,6 +141,8 @@ The page has 192 columns and 8 rows per mm. Each run of identical rows is one pa
 
 ## 9. Pairing
 
+The printer has no pairing mode. It accepts a new pairing at any time when it is on and no other host is connected.
+
 Linux:
 
 - Pair with `bluetoothctl`: `scan bredr`, `pair <address>`, then `yes`. A normal user can do this and can connect after it.
