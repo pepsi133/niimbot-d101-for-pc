@@ -1,5 +1,5 @@
-niimbot-d101 (0.1.0~dev0) unstable; urgency=medium
+niimbot-d101 (0.1.0) unstable; urgency=medium
 
-  * First Debian package.
+  * First release.
 
- -- Robert Żegleń <rzeglen@gmail.com>  Tue, 22 Dec 2026 12:00:00 +0100
+ -- Robert Żegleń <rzeglen@gmail.com>  Wed, 23 Dec 2026 06:00:00 +0100

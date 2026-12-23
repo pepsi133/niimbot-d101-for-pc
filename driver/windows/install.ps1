@@ -11,7 +11,9 @@ $url = 'http://localhost:8101/ipp/print/label'
 Get-Process niimbot-d101-service, niimbot-d101-app -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
 New-Item -ItemType Directory -Force $target | Out-Null
-Copy-Item "$PSScriptRoot\*" $target -Exclude *-test.exe
+Copy-Item "$PSScriptRoot\*" $target -Recurse -Force -Exclude *-test.exe
+# Without this, Windows asks at each logon if it may start a program from the internet.
+Get-ChildItem $target -Recurse -File | Unblock-File
 
 # The commands find the server through this key.
 New-Item 'HKLM:\SOFTWARE\niimbot-d101-app' -Force | Out-Null

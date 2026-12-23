@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "niimbot-d101"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Print text and images on a NIIMBOT D101 label printer over Bluetooth"
 readme = "README.md"
 license = "Apache-2.0"

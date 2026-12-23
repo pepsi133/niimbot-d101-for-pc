@@ -5,14 +5,12 @@ The system sees a normal driverless printer, so any program can print.
 
 ## Install on Linux
 
-On Debian 13, Ubuntu 24.04 or Ubuntu 26.04 (amd64), build the packages in the folder of this repository. One build works on all
-three systems if you do it on Ubuntu 24.04.
+For Debian 13, Ubuntu 24.04 and Ubuntu 26.04 (amd64). Download both `.deb` files from the
+[latest release](https://github.com/pepsi133/niimbot-d101-for-pc/releases/latest). In the download folder, run:
 
 ```
-sudo apt install build-essential
-sudo apt build-dep .
-dpkg-buildpackage -us -uc -b
-sudo apt install ../niimbot-d101_*_all.deb ../niimbot-d101-driver_*_amd64.deb
+sudo apt install ./niimbot-d101_*_all.deb ./niimbot-d101-driver_*_amd64.deb
+systemctl --user daemon-reload
 systemctl --user start niimbot-d101-app
 ```
 
@@ -20,6 +18,14 @@ systemctl --user start niimbot-d101-app
 
 The driver runs as your user, starts when you log in, and listens only on localhost. To let it run without a login, use
 `sudo loginctl enable-linger $USER`. Only one user at a time can run it.
+
+To build the packages yourself, run this in the folder of this repository. A build on Ubuntu 24.04 works on all three systems.
+
+```
+sudo apt install build-essential
+sudo apt build-dep .
+dpkg-buildpackage -us -uc -b
+```
 
 On other systems with PAPPL 1.3 or 1.4, use `make -C driver` and `sudo make -C driver install`. Then run
 `systemctl --user daemon-reload` and `systemctl --user enable --now niimbot-d101-app`.
@@ -44,11 +50,10 @@ To remove it: `sudo lpadmin -x label`, `systemctl --user stop niimbot-d101-app` 
 For Windows 11 on x64. The driver uses the IPP driver of Windows, so there is no driver file to sign.
 
 1. Pair the printer in **Settings > Bluetooth & devices** (see the main `README.md`).
-2. Build it with Visual Studio 2022 or its Build Tools, with "Desktop development with C++":
-   `powershell -ExecutionPolicy Bypass -File driver\windows\build.ps1`
-   This also builds current versions of zlib, libpng and libjpeg-turbo, and takes about 4 minutes.
-3. Open PowerShell with "Run as administrator", and run
-   `powershell -ExecutionPolicy Bypass -File driver\windows\out\install.ps1`
+2. Download `niimbot-d101-driver-windows-x64.zip` from the [latest release](https://github.com/pepsi133/niimbot-d101-for-pc/releases/latest),
+   and extract it.
+3. Open PowerShell with "Run as administrator", go to the extracted folder, and run
+   `powershell -ExecutionPolicy Bypass -File .\install.ps1`
 
 Every program now shows the printer *NIIMBOT D101*. Choose the label size as the paper size. The driver starts when you log
 in, and runs without administrator rights. To remove it, run `uninstall.ps1` from `C:\Program Files\niimbot-d101` as
@@ -56,6 +61,10 @@ administrator.
 
 The program is not signed, so Windows can warn about it. It also works with Windows protected print mode, if you run the
 installer while you are logged in at the computer.
+
+To build it yourself, you need Visual Studio 2022 or its Build Tools, with "Desktop development with C++". Run
+`powershell -ExecutionPolicy Bypass -File driver\windows\build.ps1`. The result is in `driver\windows\out`. The script also builds
+current versions of zlib, libpng and libjpeg-turbo, and takes about 4 minutes.
 
 ## Use
 

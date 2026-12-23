@@ -7,13 +7,15 @@ Print text, QR codes and images on a NIIMBOT D101 label printer from Linux or Wi
 | Part | State |
 |---|---|
 | Python tool and library `niimbot-d101` | Prints on the real printer from Linux and Windows. |
-| Linux driver (printer application on PAPPL) | First version in [`driver/`](driver/README.md), with Debian packages. It printed a PDF label through CUPS. |
-| Windows driver (the same program) | First version in [`driver/`](driver/README.md). It printed labels on the real printer from Windows 11. |
+| Linux driver (printer application on PAPPL) | First version in [`driver/`](driver/README.md), with Debian packages in the [latest release](https://github.com/pepsi133/niimbot-d101-for-pc/releases/latest). It printed labels through CUPS. |
+| Windows driver (the same program) | First version in [`driver/`](driver/README.md), ready to install from the [latest release](https://github.com/pepsi133/niimbot-d101-for-pc/releases/latest). It printed labels from Windows 11. |
 
 Tested: install and offline use on Debian 13, Ubuntu 24.04 and Ubuntu 26.04, and real prints from Debian 13 and Windows 11.
 The printer had firmware 8.06.
 
 ## 1. Install
+
+This section installs the command line tool. To print from any program, install the [driver](driver/README.md).
 
 You need Python 3.11 or later and a Bluetooth adapter. WSL and containers have no Bluetooth.
 
