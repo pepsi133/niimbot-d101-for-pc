@@ -7,8 +7,8 @@ Print text, QR codes and images on a NIIMBOT D101 label printer from Linux or Wi
 | Part | State |
 |---|---|
 | Python tool and library `niimbot-d101` | Prints on the real printer from Linux and Windows. |
-| Linux driver (printer application on PAPPL) | First version in `driver/`. It printed a PDF label through CUPS. |
-| Windows driver | Planned. On Windows, use the Python tool. |
+| Linux driver (printer application on PAPPL) | First version in [`driver/`](driver/README.md), with Debian packages. It printed a PDF label through CUPS. |
+| Windows driver (the same program) | First version in [`driver/`](driver/README.md). Tested with a simulated printer only. |
 
 Tested: install and offline use on Debian 13, Ubuntu 24.04 and Ubuntu 26.04, and real prints from Debian 13 and Windows 11.
 The printer had firmware 8.06.
@@ -187,7 +187,7 @@ If a job stops, the message tells you which `--rows` to continue with.
 | `python` opens the Microsoft Store | Use `py`. |
 | "the printer does not answer" | Press the power button. The printer switches itself off after about an hour. Close the phone app, and move the printer closer. |
 | "the printer is not paired" | Pair it again. On Linux, first type `remove 00:11:22:33:44:55` in `bluetoothctl`. If one Bluetooth adapter moves between two systems, each move needs a new pairing. |
-| "this system has no Bluetooth" | You are in WSL or in a container, or there is no adapter. |
+| "this system has no Bluetooth" | You are in WSL or in a container, or there is no adapter, or it is switched off. |
 | "the size of this roll is not known" | `niimbot-d101 config --roll-size 25x50`, with the size on the box. |
 | `status` finds no RFID tag | Close the cover. For a roll without a tag, use `--label` with each print. |
 | The first label after a roll change is shifted | Print it again, or run `niimbot-d101 calibrate`. |

@@ -1,0 +1,39 @@
+Source: niimbot-d101
+Section: utils
+Priority: optional
+Maintainer: Robert Żegleń <rzeglen@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+ dh-python,
+ fakeroot,
+ libcups2-dev,
+ libpappl-dev,
+ pkgconf,
+ pybuild-plugin-pyproject,
+ python3-all,
+ python3-hatchling,
+ python3-openpyxl <!nocheck>,
+ python3-pil,
+ python3-pytest <!nocheck>,
+ python3-qrcode <!nocheck>
+Standards-Version: 4.7.0
+Homepage: https://github.com/pepsi133/niimbot-d101-for-pc
+Rules-Requires-Root: no
+X-Python3-Version: >= 3.11
+
+Package: niimbot-d101
+Architecture: all
+Depends: ${misc:Depends}, ${python3:Depends}
+Recommends: bluez, python3-openpyxl, python3-qrcode
+Description: print text, images and QR codes on a NIIMBOT D101
+ Command line tool and Python package for the NIIMBOT D101 label printer. It
+ prints over Bluetooth, reads the roll and the battery, calibrates, and prints
+ many labels from a CSV or Excel file.
+
+Package: niimbot-d101-driver
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, bluez
+Recommends: cups, niimbot-d101
+Description: printer driver for the NIIMBOT D101
+ A printer application: a small service of your user session that shows the
+ NIIMBOT D101 label printer as a driverless network printer on localhost. CUPS
+ and any desktop program can then print on it.

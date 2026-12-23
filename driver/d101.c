@@ -3,27 +3,51 @@
 #include "d101.h"
 
 #include <errno.h>
-#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <time.h>
-#include <unistd.h>
 
 #define RFCOMM_CHANNEL 1
 #define CONNECT_ATTEMPTS 3
 
+#ifdef _WIN32
+#  include <winsock2.h>
+#  include <ws2bth.h>
+#  include <windows.h>
+#  include <intrin.h>
+
+#  define __builtin_popcount __popcnt
+#  define MSG_NOSIGNAL 0
+#  define poll WSAPoll
+#  define close closesocket
+#  define net_error() WSAGetLastError()
+#  define NET_INTR WSAEINTR
+#  define NET_RETRY(e) ((e) == WSAEHOSTDOWN || (e) == WSAEHOSTUNREACH || (e) == WSAECONNREFUSED)
+#  define NET_UNPAIRED(e) ((e) == WSAEACCES)
+#  define NET_ABSENT(e) ((e) == WSAENETDOWN || (e) == WSAEAFNOSUPPORT)
+#else
+#  include <poll.h>
+#  include <sys/socket.h>
+#  include <sys/time.h>
+#  include <time.h>
+#  include <unistd.h>
+
+#  define net_error() errno
+#  define NET_INTR EINTR
+#  define NET_RETRY(e) ((e) == EHOSTDOWN || (e) == EHOSTUNREACH || (e) == EBUSY || (e) == ECONNREFUSED)
+#  define NET_UNPAIRED(e) ((e) == EACCES || (e) == EPERM || (e) == ELOOP)
+#  define NET_ABSENT(e) ((e) == ENETDOWN || (e) == EAFNOSUPPORT)
+
 // From the BlueZ headers, so that the build does not need them.
-#define BTPROTO_RFCOMM_ 3
+#  define BTPROTO_RFCOMM_ 3
 struct sockaddr_rc_
 {
   sa_family_t	family;
   uint8_t	address[6];
   uint8_t	channel;
 };
+#endif
 
 
 static bool
@@ -39,13 +63,54 @@ fail(d101_t *d, d101_error_t error, const char *format, ...)
 }
 
 
-static long
+#ifdef _WIN32
+static int64_t
+now_ms(void)
+{
+  return ((int64_t)GetTickCount64());
+}
+
+
+static void
+sleep_ms(long ms)
+{
+  Sleep((DWORD)ms);
+}
+
+
+static const char *
+net_message(int error, char *buffer, size_t size)
+{
+  snprintf(buffer, size, "Windows error %d", error);
+  return (buffer);
+}
+
+
+// Returns 0 or an error code.
+static int
+link_open(d101_t *d, const unsigned b[6])
+{
+  SOCKADDR_BTH	peer = { .addressFamily = AF_BTH, .port = RFCOMM_CHANNEL };
+  WSADATA	wsa;
+  SOCKET	s;
+
+  for (int i = 0; i < 6; i ++)
+    peer.btAddr = (peer.btAddr << 8) | b[i];
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  if ((s = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM)) == INVALID_SOCKET)
+    return (net_error());
+  d->fd = (int)s;			// Windows keeps socket handles within 32 bits
+  return (connect(s, (struct sockaddr *)&peer, sizeof(peer)) ? net_error() : 0);
+}
+
+#else
+static int64_t
 now_ms(void)
 {
   struct timespec t;
 
   clock_gettime(CLOCK_MONOTONIC, &t);
-  return (t.tv_sec * 1000L + t.tv_nsec / 1000000L);
+  return (t.tv_sec * (int64_t)1000 + t.tv_nsec / 1000000);
 }
 
 
@@ -56,6 +121,31 @@ sleep_ms(long ms)
 
   nanosleep(&t, NULL);
 }
+
+
+static const char *
+net_message(int error, char *buffer, size_t size)
+{
+  snprintf(buffer, size, "%s", strerror(error));
+  return (buffer);
+}
+
+
+// Returns 0 or an error code.
+static int
+link_open(d101_t *d, const unsigned b[6])
+{
+  struct sockaddr_rc_	peer = { .family = AF_BLUETOOTH, .channel = RFCOMM_CHANNEL };
+  struct timeval	timeout = { 15, 0 };
+
+  for (int i = 0; i < 6; i ++)
+    peer.address[i] = (uint8_t)b[5 - i];	// Least significant byte first
+  if ((d->fd = socket(AF_BLUETOOTH, SOCK_STREAM | SOCK_CLOEXEC, BTPROTO_RFCOMM_)) < 0)
+    return (net_error());
+  setsockopt(d->fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  return (connect(d->fd, (struct sockaddr *)&peer, sizeof(peer)) ? net_error() : 0);
+}
+#endif
 
 
 //
@@ -75,45 +165,36 @@ d101_attach(d101_t *d, int fd)
 bool
 d101_connect(d101_t *d, const char *address)
 {
-  struct sockaddr_rc_	peer = { .family = AF_BLUETOOTH, .channel = RFCOMM_CHANNEL };
-  struct timeval	timeout = { 15, 0 };
-  unsigned		b[6];
+  char		text[96];
+  unsigned	b[6];
 
   d101_attach(d, -1);
   if (sscanf(address, "%2x:%2x:%2x:%2x:%2x:%2x", b, b + 1, b + 2, b + 3, b + 4, b + 5) != 6 &&
       sscanf(address, "%2x%2x%2x%2x%2x%2x", b, b + 1, b + 2, b + 3, b + 4, b + 5) != 6)
     return (fail(d, D101_ERR_CONNECT, "Bad Bluetooth address."));
-  for (int i = 0; i < 6; i ++)
-    peer.address[i] = (uint8_t)b[5 - i];	// Least significant byte first
-
   snprintf(d->address, sizeof(d->address), "%02X:%02X:%02X:%02X:%02X:%02X", b[0], b[1], b[2], b[3],
            b[4], b[5]);
 
   for (int attempt = 1; ; attempt ++)
   {
-    int error;
+    int error = link_open(d, b);
 
-    if ((d->fd = socket(AF_BLUETOOTH, SOCK_STREAM | SOCK_CLOEXEC, BTPROTO_RFCOMM_)) < 0)
-      return (fail(d, D101_ERR_CONNECT, "No Bluetooth socket: %s", strerror(errno)));
-
-    setsockopt(d->fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    if (!connect(d->fd, (struct sockaddr *)&peer, sizeof(peer)))
+    if (!error)
       return (true);
-
-    error = errno;
     d101_close(d);
+    if (NET_ABSENT(error))
+      return (fail(d, D101_ERR_CONNECT, "This computer has no Bluetooth, or it is switched off."));
 
     // A printer that is on can miss the first call.
-    if (attempt < CONNECT_ATTEMPTS && (error == EHOSTDOWN || error == EHOSTUNREACH ||
-                                       error == EBUSY || error == ECONNREFUSED))
+    if (attempt < CONNECT_ATTEMPTS && NET_RETRY(error))
     {
       sleep_ms(1000);
       continue;
     }
-    if (error == EACCES || error == EPERM || error == ELOOP)
+    if (NET_UNPAIRED(error))
       return (fail(d, D101_ERR_PAIRING, "The printer is not paired, or the pairing is stale."));
     return (fail(d, D101_ERR_CONNECT, "The printer does not answer (%s). Make sure that it is on.",
-                 strerror(error)));
+                 net_message(error, text, sizeof(text))));
   }
 }
 
@@ -155,9 +236,9 @@ send_all(d101_t *d, const uint8_t *data, size_t length)
 {
   while (length > 0)
   {
-    ssize_t sent = send(d->fd, data, length, MSG_NOSIGNAL);
+    int sent = (int)send(d->fd, (const char *)data, (int)length, MSG_NOSIGNAL);
 
-    if (sent < 0 && errno == EINTR)
+    if (sent < 0 && net_error() == NET_INTR)
       continue;
     if (sent <= 0)
       return (fail(d, D101_ERR_LINK, "The Bluetooth link broke while sending."));
@@ -213,7 +294,7 @@ next_frame(d101_t *d, uint8_t *cmd, uint8_t *data, size_t *length)
 static bool
 wait_reply(d101_t *d, uint8_t reply, uint8_t data[255], size_t *length, long timeout)
 {
-  long		deadline = now_ms() + timeout;
+  int64_t	deadline = now_ms() + timeout;
   uint8_t	cmd;
 
   d->error = D101_OK;
@@ -234,15 +315,15 @@ wait_reply(d101_t *d, uint8_t reply, uint8_t data[255], size_t *length, long tim
     }
 
     struct pollfd	p = { .fd = d->fd, .events = POLLIN };
-    long		left = deadline - now_ms();
-    ssize_t		got;
+    int64_t		left = deadline - now_ms();
+    int			got;
 
     if (left <= 0)
       return (false);
     if (poll(&p, 1, (int)left) <= 0)
       continue;
-    got = recv(d->fd, d->buffer + d->used, sizeof(d->buffer) - d->used, 0);
-    if (got < 0 && errno == EINTR)
+    got = (int)recv(d->fd, (char *)d->buffer + d->used, (int)(sizeof(d->buffer) - d->used), 0);
+    if (got < 0 && net_error() == NET_INTR)
       continue;
     if (got <= 0)
       return (fail(d, D101_ERR_LINK, "The Bluetooth link broke."));
@@ -411,7 +492,7 @@ send_page(d101_t *d, const d101_job_t *job, uint8_t *block)
   uint8_t	a[255];
   unsigned	last_done = 0;
   uint8_t	last_percent = 0;
-  long		changed;
+  int64_t	changed;
 
   for (unsigned first = 0; first < job->height; first += d->block_rows)
   {
@@ -427,7 +508,7 @@ send_page(d101_t *d, const d101_job_t *job, uint8_t *block)
       return (false);
     if (first)
     {
-      long deadline = now_ms() + 30000;
+      int64_t deadline = now_ms() + 30000;
 
       for (;;)
       {

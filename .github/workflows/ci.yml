@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
@@ -61,6 +61,51 @@ jobs:
       - run: .venv/bin/pytest -q tests/test_driver.py tests/test_driver_e2e.py
         env:
           D101_TEST_CUPS: "1"
+
+  deb:
+    # The oldest system: one package then serves Debian 13, Ubuntu 24.04 and Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+          sudo apt-get build-dep -y .
+      - run: dpkg-buildpackage -us -uc -b
+      - run: |
+          mkdir deb && mv ../*.deb deb/ && rm -f deb/*dbgsym*
+          sudo apt-get install -y ./deb/*.deb
+          cd / && niimbot-d101 --version && niimbot-d101-app --version
+          niimbot-d101 print text Test --label 25x50 --dry-run --preview "$RUNNER_TEMP/label.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb
+          path: deb/
+          if-no-files-found: error
+
+  windows-driver:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: driver/windows/build.ps1 -Test
+        shell: powershell
+      - run: python -m pip install ".[dev,qr]"
+      - run: python -m pytest -q tests/test_driver_e2e.py
+      - run: Remove-Item driver/windows/out/*-test.*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: niimbot-d101-driver-windows
+          path: driver/windows/out/
+          if-no-files-found: error
 
   secrets:
     runs-on: ubuntu-24.04

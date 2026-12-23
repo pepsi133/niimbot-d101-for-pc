@@ -1,0 +1,13 @@
+This folder contains these libraries, unchanged. The license texts are in the folder "licenses".
+
+PAPPL (libpappl1.dll), (c) Michael R Sweet, Apache License 2.0, https://github.com/michaelrsweet/pappl
+CUPS (libcups2.dll, regex.dll), (c) OpenPrinting and Apple Inc., Apache License 2.0, https://github.com/OpenPrinting/cups
+LibreSSL (crypto.dll, ssl.dll, tls.dll), https://www.libressl.org
+libjpeg-turbo (jpeg62.dll), https://libjpeg-turbo.org
+libpng (libpng16.dll), http://www.libpng.org
+zlib (zlib.dll), https://zlib.net
+Microsoft Visual C++ runtime (vcruntime140*.dll), (c) Microsoft
+
+This software is based in part on the work of the Independent JPEG Group.
+This product includes software developed by the OpenSSL Project for use in the OpenSSL Toolkit (http://www.openssl.org/).
+This product includes cryptographic software written by Eric Young (eay@cryptsoft.com).

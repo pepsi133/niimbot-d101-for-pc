@@ -9,3 +9,15 @@ __pycache__/
 /driver/niimbot-d101-app
 /driver/niimbot-d101-app-test
 /driver/test_d101
+# Builds
+driver/windows/build/
+driver/windows/out/
+/deb/
+/debian/.debhelper/
+/debian/files
+/debian/*.substvars
+/debian/*.log
+/debian/*.debhelper
+/debian/niimbot-d101/
+/debian/niimbot-d101-driver/
+/.pybuild/

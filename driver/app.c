@@ -2,24 +2,36 @@
 
 #include "d101.h"
 
-#include <fcntl.h>
+#ifdef _WIN32
+#  include <winsock2.h>
+#  include <windows.h>
+#endif
 #include <pappl/pappl.h>
-#include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#ifdef D101_TEST_TRANSPORT
-#  include <arpa/inet.h>
-#  include <netinet/in.h>
+#ifdef _WIN32
+#  define sleep(seconds) Sleep(1000 * (seconds))
+#else
+#  include <fcntl.h>
+#  include <spawn.h>
+#  include <sys/wait.h>
+#  include <unistd.h>
+extern char **environ;
+#  ifdef D101_TEST_TRANSPORT
+#    include <arpa/inet.h>
+#    include <netinet/in.h>
+#  endif
 #endif
 
 #define VERSION "0.1.0"
 #define DEFAULT_PORT 8101
 #define SCHEME "d101"
-
-extern char **environ;
+#ifdef D101_TEST_TRANSPORT
+#  define PROGRAM "niimbot-d101-app-test"
+#else
+#  define PROGRAM "niimbot-d101-app"
+#endif
 
 // Common label sizes, in both directions. Any other size works as a custom size.
 static const char * const media[] =
@@ -89,7 +101,7 @@ device_open(pappl_device_t *device, const char *uri, const char *name)
   {
     struct sockaddr_in	peer = { .sin_family = AF_INET, .sin_port = htons((uint16_t)atoi(address + 5)),
 				 .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
-    int			fd = socket(AF_INET, SOCK_STREAM, 0);
+    int			fd = (int)socket(AF_INET, SOCK_STREAM, 0);
 
     d101_attach(d, fd);
     ok = !connect(fd, (struct sockaddr *)&peer, sizeof(peer));
@@ -110,6 +122,17 @@ device_open(pappl_device_t *device, const char *uri, const char *name)
 }
 
 
+#ifdef _WIN32
+// Windows ends the link a moment later. A new connection within 0.5 s breaks together with the old
+// link.
+static void
+release_link(const d101_t *d)
+{
+  if (d->address[0])
+    Sleep(1000);
+}
+
+#else
 // BlueZ can keep the link up after the socket closes, which locks out the phone and other hosts.
 static void
 release_link(const d101_t *d)
@@ -128,6 +151,7 @@ release_link(const d101_t *d)
     waitpid(pid, NULL, 0);
   posix_spawn_file_actions_destroy(&quiet);
 }
+#endif
 
 
 static void
@@ -179,11 +203,57 @@ device_id(pappl_device_t *device, char *buffer, size_t bufsize)
 }
 
 
+// Report one paired device, if it is a D101. The address has no colons, because PAPPL refuses them in
+// the host part of a device URI.
+static bool
+report_device(const char *address, const char *name, pappl_device_cb_t cb, void *data)
+{
+  char	uri[64], info[160];
+
+  if (strncmp(name, "D101", 4) || strlen(address) != 12)
+    return (false);
+  snprintf(uri, sizeof(uri), SCHEME "://%s", address);
+  snprintf(info, sizeof(info), "NIIMBOT %s (Bluetooth)", name);
+  return (cb(info, uri, drivers[0].device_id, data));
+}
+
+
 // List the paired printers.
+#ifdef _WIN32
 static bool
 device_list(pappl_device_cb_t cb, void *data, pappl_deverror_cb_t err_cb, void *err_data)
 {
-  char	line[256], address[18], name[128], uri[64], info[160];
+  char	address[64], name[128];
+  bool	found = false;
+  HKEY	devices;
+
+  (void)err_cb; (void)err_data;
+  if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                    "SYSTEM\\CurrentControlSet\\Services\\BTHPORT\\Parameters\\Devices", 0, KEY_READ,
+                    &devices))
+    return (false);			// No Bluetooth device was ever paired
+  for (DWORD i = 0; !found; i ++)
+  {
+    DWORD size = sizeof(address);
+
+    if (RegEnumKeyExA(devices, i, address, &size, NULL, NULL, NULL, NULL))
+      break;
+    size = sizeof(name) - 1;
+    memset(name, 0, sizeof(name));
+    if (RegGetValueA(devices, address, "Name", RRF_RT_REG_BINARY, NULL, name, &size))
+      continue;
+    _strupr_s(address, sizeof(address));
+    found = report_device(address, name, cb, data);
+  }
+  RegCloseKey(devices);
+  return (found);
+}
+
+#else
+static bool
+device_list(pappl_device_cb_t cb, void *data, pappl_deverror_cb_t err_cb, void *err_data)
+{
+  char	line[256], b[6][3], address[13], name[128];
   bool	found = false;
   // Without a running Bluetooth service, bluetoothctl waits forever.
   FILE	*fp = popen("timeout 5 bluetoothctl devices Paired 2>/dev/null </dev/null", "r");
@@ -196,19 +266,16 @@ device_list(pappl_device_cb_t cb, void *data, pappl_deverror_cb_t err_cb, void *
   }
   while (!found && fgets(line, sizeof(line), fp))
   {
-    if (sscanf(line, "Device %17s %127[^\n]", address, name) != 2 || strncmp(name, "D101", 4))
+    if (sscanf(line, "Device %2s:%2s:%2s:%2s:%2s:%2s %127[^\n]", b[0], b[1], b[2], b[3], b[4], b[5],
+               name) != 7)
       continue;
-    // PAPPL refuses colons in the host part of a device URI.
-    if (strlen(address) != 17)
-      continue;
-    snprintf(uri, sizeof(uri), SCHEME "://%.2s%.2s%.2s%.2s%.2s%.2s", address, address + 3,
-             address + 6, address + 9, address + 12, address + 15);
-    snprintf(info, sizeof(info), "NIIMBOT %s (Bluetooth)", name);
-    found = cb(info, uri, drivers[0].device_id, data);
+    snprintf(address, sizeof(address), "%s%s%s%s%s%s", b[0], b[1], b[2], b[3], b[4], b[5]);
+    found = report_device(address, name, cb, data);
   }
   pclose(fp);
   return (found);
 }
+#endif
 
 
 //
@@ -660,9 +727,45 @@ system_setup(int num_options, cups_option_t *options, void *data)
 }
 
 
+#ifdef _WIN32
+// PAPPL names its settings and its registry key after argv[0], and keeps the backslash and ".exe" of
+// a full path. Give it a plain name, and let it find this program through PATH.
+static void
+fix_program_name(char *argv[])
+{
+  static char	name[] = PROGRAM;
+  char		folder[MAX_PATH], path[8192], *end;
+  DWORD		length = GetEnvironmentVariableA("PATH", path, sizeof(path));
+
+  GetModuleFileNameA(NULL, folder, sizeof(folder));
+  if ((end = strrchr(folder, '\\')) != NULL && length < sizeof(path))
+  {
+    char longer[sizeof(folder) + sizeof(path) + 8];
+
+    *end = '\0';
+    snprintf(longer, sizeof(longer), "PATH=%s;%s", folder, length ? path : "");
+    _putenv(longer);
+  }
+  argv[0] = name;
+}
+#endif
+
+
 int
 main(int argc, char *argv[])
 {
+#ifdef _WIN32
+  fix_program_name(argv);
+#endif
+#ifdef D101_SERVICE
+  // The program without a console window: only the server, so that it needs no arguments.
+  char *server[] = { argv[0], "server", NULL };
+  if (argc == 1)
+  {
+    argc = 2;
+    argv = server;
+  }
+#endif
   papplDeviceAddScheme(SCHEME, PAPPL_DEVTYPE_CUSTOM_LOCAL, device_list, device_open, device_close,
                        device_read, device_write, device_status, device_id);
   // PAPPL 1.3.1 crashes on its web pages if there is no footer.

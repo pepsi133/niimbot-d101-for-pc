@@ -8,7 +8,6 @@ version = "0.1.0.dev0"
 description = "Print text and images on a NIIMBOT D101 label printer over Bluetooth"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = ["pillow>=10.1"]
 

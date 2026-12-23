@@ -22,7 +22,7 @@ _BUSY = {errno.EBUSY, errno.ECONNREFUSED, 10061}
 _RETRY = {errno.EHOSTDOWN, errno.EHOSTUNREACH, 10064, 10065} | _BUSY
 # ELOOP came back once from a stale pairing (docs/PROTOCOL.md section 9).
 _UNPAIRED = {errno.EACCES, errno.EPERM, errno.ELOOP, 10013}
-_NO_BLUETOOTH = {errno.EAFNOSUPPORT, 10047}
+_NO_BLUETOOTH = {errno.EAFNOSUPPORT, errno.ENETDOWN, 10047, 10050}
 
 
 class Transport(Protocol):
@@ -146,7 +146,8 @@ def _paired_windows() -> list[tuple[str, str]]:
 def _connect_error(exc: OSError) -> D101Error:
     if exc.errno in _NO_BLUETOOTH:
         return D101Error(
-            "this system has no Bluetooth. Containers and WSL have none: use the host system"
+            "this system has no Bluetooth, or it is switched off. Containers and WSL have none: "
+            "use the host system"
         )
     if isinstance(exc, TimeoutError) or exc.errno in _OFF:
         return PrinterOffError(

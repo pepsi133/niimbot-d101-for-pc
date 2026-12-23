@@ -1,22 +1,28 @@
-# Linux driver: niimbot-d101-app
+# Driver for Linux and Windows: niimbot-d101-app
 
 A printer application (an IPP printer on localhost) built on [PAPPL](https://github.com/michaelrsweet/pappl).
-CUPS sees a normal driverless printer, so any program can print.
+The system sees a normal driverless printer, so any program can print.
 
-## Install
+## Install on Linux
 
-On Debian 13, Ubuntu 24.04 or Ubuntu 26.04, in the folder of this repository:
+On Debian 13, Ubuntu 24.04 or Ubuntu 26.04 (amd64), build the packages in the folder of this repository. One build works on all
+three systems if you do it on Ubuntu 24.04.
 
 ```
-sudo apt install gcc make pkg-config libpappl-dev libcups2-dev cups bluez
-make -C driver
-sudo make -C driver install
-systemctl --user daemon-reload
-systemctl --user enable --now niimbot-d101-app
+sudo apt install build-essential
+sudo apt build-dep .
+dpkg-buildpackage -us -uc -b
+sudo apt install ../niimbot-d101_*_all.deb ../niimbot-d101-driver_*_amd64.deb
+systemctl --user start niimbot-d101-app
 ```
+
+`niimbot-d101` is the command line tool, and `niimbot-d101-driver` is the driver. You can install only one of them.
 
 The driver runs as your user, starts when you log in, and listens only on localhost. To let it run without a login, use
-`sudo loginctl enable-linger $USER`.
+`sudo loginctl enable-linger $USER`. Only one user at a time can run it.
+
+On other systems with PAPPL 1.3 or 1.4, use `make -C driver` and `sudo make -C driver install`. Then run
+`systemctl --user daemon-reload` and `systemctl --user enable --now niimbot-d101-app`.
 
 Pair the printer (see the main `README.md`). Then add it. `devices` prints the address to use, without colons. It can also
 list other printers in your network. Use the line that starts with `d101://`:
@@ -30,8 +36,25 @@ lp -d label -o media=om_50x25mm_50x25mm document.pdf
 
 Programs now show a printer with the name *label*. Choose the label size as the paper size.
 
-To remove it: `sudo lpadmin -x label`, `systemctl --user disable --now niimbot-d101-app` and
-`sudo make -C driver uninstall`.
+To remove it: `sudo lpadmin -x label`, `systemctl --user stop niimbot-d101-app` and
+`sudo apt purge niimbot-d101-driver` (or `sudo make -C driver uninstall`).
+
+## Install on Windows
+
+For Windows 11 on x64. The driver uses the IPP driver of Windows, so there is no driver file to sign.
+
+1. Pair the printer in **Settings > Bluetooth & devices** (see the main `README.md`).
+2. Build it with Visual Studio 2022 or its Build Tools, with "Desktop development with C++":
+   `powershell -ExecutionPolicy Bypass -File driver\windows\build.ps1`
+3. Open PowerShell with "Run as administrator", and run
+   `powershell -ExecutionPolicy Bypass -File driver\windows\out\install.ps1`
+
+Every program now shows the printer *NIIMBOT D101*. Choose the label size as the paper size. The driver starts when you log
+in, and runs without administrator rights. To remove it, run `uninstall.ps1` from `C:\Program Files\niimbot-d101` as
+administrator.
+
+The program is not signed, so Windows can warn about it. It also works with Windows protected print mode, if you run the
+installer while you are logged in at the computer.
 
 ## Use
 
@@ -41,6 +64,7 @@ To remove it: `sudo lpadmin -x label`, `systemctl --user disable --now niimbot-d
 - Landscape sizes such as 50x25mm are in reading direction. The driver turns them for the print head.
 - The driver connects for each job and releases the printer afterwards. If the printer is off, the job waits.
   If the cover is open, the job also waits.
+- To delete a job that waits, use the web page. On Windows, the queue window shows "Deleting" until the printer is on again.
 
 ![Web page with the printing defaults](../docs/images/driver-defaults.png)
 
@@ -50,11 +74,13 @@ To remove it: `sudo lpadmin -x label`, `systemctl --user disable --now niimbot-d
   sends color in any case.
 - The driver does not correct the length scale of a roll (`docs/MEASURING.md`). On cable labels, the print is about 2 % too
   long.
-- CUPS print dialogs do not show the density, dithering and offset options. Set them on the web page, or send them with
+- Print dialogs do not show the density, dithering and offset options. Set them on the web page, or send them with
   `niimbot-d101-app submit -o label-density=3 FILE`.
 - For copies with `submit`, use `-o copies=N`. PAPPL 1.3.1 ignores `-n N`.
 - `lp -n N file.png` prints one label, because CUPS passes a PNG or JPEG file on without the count.
   Documents from programs are not affected.
+- The Windows build uses old versions of libpng and zlib, because PAPPL takes them from NuGet. Do not send it PNG files from
+  sources that you do not trust.
 
 ## Test
 

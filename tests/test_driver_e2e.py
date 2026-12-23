@@ -15,19 +15,27 @@ import pytest
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).parent.parent
-APP = ROOT / "driver" / "niimbot-d101-app-test"
+WINDOWS = sys.platform == "win32"
+# On Windows, driver/windows/build.ps1 -Test builds it.
+APP = (
+    ROOT
+    / "driver"
+    / ("windows/out/niimbot-d101-app-test.exe" if WINDOWS else "niimbot-d101-app-test")
+)
 FAKE_PORT, APP_PORT = 8199, 8111
 QUEUE = "d101-e2e"
 
 
 def _has_pappl():
+    if WINDOWS:
+        return APP.exists()
     tool = shutil.which("pkg-config")
     if not tool:
         return False
     return subprocess.run([tool, "--exists", "pappl"], check=False).returncode == 0
 
 
-pytestmark = pytest.mark.skipif(not _has_pappl(), reason="needs libpappl-dev")
+pytestmark = pytest.mark.skipif(not _has_pappl(), reason="needs PAPPL")
 
 
 def wait_for(check, seconds=30):
@@ -38,6 +46,14 @@ def wait_for(check, seconds=30):
     return result
 
 
+def _register_port():
+    """PAPPL finds its server through this key, which only an administrator can create."""
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\{APP.stem}") as key:
+        winreg.SetValueEx(key, "port", 0, winreg.REG_DWORD, APP_PORT)
+
+
 class Driver:
     def __init__(self, folder):
         self.folder, self.log = folder, folder / "fake.log"
@@ -46,6 +62,10 @@ class Driver:
             os.environ, HOME=str(folder), TMPDIR=str(folder), ASAN_OPTIONS="detect_leaks=0"
         )
         self.env.pop("XDG_CONFIG_HOME", None)
+        if WINDOWS:
+            self.env |= {"USERPROFILE": str(folder), "TEMP": str(folder)}
+            (folder / "AppData" / "Local").mkdir(parents=True)
+            _register_port()
 
     def app(self, *args):
         return subprocess.run(
@@ -61,11 +81,16 @@ class Driver:
         return page.convert("L").histogram()[0]
 
     def start(self):
-        options = ["-o", f"server-port={APP_PORT}", "-o", f"log-file={self.folder / 'app.log'}"]
+        options = [
+            "-o",
+            f"server-port={APP_PORT}",
+            "-o",
+            f"log-file={(self.folder / 'app.log').as_posix()}",
+        ]
         self.server = subprocess.Popen([APP, "server", *options], env=self.env)
         wait_for(self._answers)
         # Without this socket, the next command starts a second server.
-        wait_for(lambda: list(self.folder.glob("*.sock")))
+        wait_for(lambda: WINDOWS or list(self.folder.glob("*.sock")))
 
     def _answers(self):
         try:
@@ -80,7 +105,8 @@ class Driver:
 
 @pytest.fixture(scope="module")
 def driver(tmp_path_factory):
-    subprocess.run(["make", "-C", ROOT / "driver", APP.name], check=True)
+    if not WINDOWS:
+        subprocess.run(["make", "-C", ROOT / "driver", APP.name], check=True)
     driver = Driver(tmp_path_factory.mktemp("d"))
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
     script = ROOT / "tests" / "fake_printer.py"

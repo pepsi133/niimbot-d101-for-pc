@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: niimbot-d101-for-pc
+Source: https://github.com/pepsi133/niimbot-d101-for-pc
+
+Files: *
+Copyright: 2026 Robert Żegleń
+License: Apache-2.0
+ See the file LICENSE in the source. On Debian systems, the full text is in
+ /usr/share/common-licenses/Apache-2.0.

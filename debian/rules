@@ -1,0 +1,22 @@
+#!/usr/bin/make -f
+export PYBUILD_DESTDIR = debian/niimbot-d101
+
+%:
+	dh $@ --with python3 --buildsystem=pybuild
+
+override_dh_auto_build:
+	dh_auto_build
+	$(MAKE) -C driver
+
+override_dh_auto_install:
+	dh_auto_install
+	$(MAKE) -C driver install PREFIX=/usr DESTDIR=$(CURDIR)/debian/niimbot-d101-driver
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	env -u CFLAGS -u CPPFLAGS -u LDFLAGS python3 -m pytest -q -p no:cacheprovider
+endif
+
+override_dh_auto_clean:
+	dh_auto_clean
+	$(MAKE) -C driver clean

@@ -1,5 +1,7 @@
 [Unit]
 Description=Printer application for the NIIMBOT D101
+# Not for the login screen and other system accounts: they would take the port.
+ConditionUser=!@system
 
 [Service]
 ExecStart=@BINDIR@/niimbot-d101-app server
