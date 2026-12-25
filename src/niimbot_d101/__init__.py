@@ -4,7 +4,7 @@ from .api import LabelPrinter
 from .errors import CoverOpenError, D101Error, NoPaperError, NotPairedError, PrinterOffError
 from .render import Label
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "CoverOpenError",

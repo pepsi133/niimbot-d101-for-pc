@@ -1,3 +1,11 @@
+niimbot-d101 (0.1.2) unstable; urgency=medium
+
+  * Same Linux programs as 0.1.1. On Windows, a job that you delete while the
+    printer is off no longer stays in the queue as "Deleting". Waiting jobs
+    print in the correct order, also after a restart of Windows.
+
+ -- Robert Żegleń <rzeglen@gmail.com>  Fri, 25 Dec 2026 12:00:00 +0100
+
 niimbot-d101 (0.1.1) unstable; urgency=medium
 
   * Same Linux programs as 0.1.0. The Windows driver starts faster.

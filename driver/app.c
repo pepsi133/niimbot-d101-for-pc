@@ -24,7 +24,7 @@ extern char **environ;
 #  endif
 #endif
 
-#define VERSION "0.1.1"
+#define VERSION "0.1.2"
 #define DEFAULT_PORT 8101
 #define SCHEME "d101"
 #ifdef D101_TEST_TRANSPORT
