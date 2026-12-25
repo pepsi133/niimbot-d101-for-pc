@@ -1,4 +1,5 @@
-This folder contains these libraries, unchanged. The license texts are in the folder "licenses".
+This folder contains these libraries. The license texts are in the folder "licenses". Only PAPPL has changes: see
+driver/windows/pappl.patch in https://github.com/pepsi133/niimbot-d101-for-pc
 
 PAPPL (libpappl1.dll), (c) Michael R Sweet, Apache License 2.0, https://github.com/michaelrsweet/pappl
 CUPS (libcups2.dll, regex.dll), (c) OpenPrinting and Apple Inc., Apache License 2.0, https://github.com/OpenPrinting/cups

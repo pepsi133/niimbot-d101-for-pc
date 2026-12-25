@@ -1,5 +1,5 @@
 # Builds the driver for Windows x64 into driver\windows\out. Needs Visual Studio 2022 (or its Build Tools)
-# with "Desktop development with C++" and its CMake tools.
+# with "Desktop development with C++" and its CMake tools, and Git.
 param([switch]$Test)	# also build niimbot-d101-app-test.exe, which accepts a fake printer
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +37,13 @@ Get-Checked "https://github.com/michaelrsweet/pappl/archive/$pappl.zip" `
 Get-Checked 'https://dist.nuget.org/win-x86-commandline/v6.14.0/nuget.exe' `
     "$work\nuget.exe" '92dbed160ddee0f64b901e907439e021211b428e57c089ecc12fc38dcc4bd9a5'
 $source = "$work\pappl-$pappl"
-if (-not (Test-Path $source)) { Expand-Archive "$work\pappl.zip" $work }
+Expand-Archive "$work\pappl.zip" $work -Force
+# Without this, Git takes the paths from the top of our own repository, and skips the files silently.
+$env:GIT_CEILING_DIRECTORIES = $work
+Push-Location $source
+Invoke-Tool git apply "$PSScriptRoot\pappl.patch"
+Pop-Location
+if (Select-String 'process it directly' "$source\pappl\job-ipp.c" -Quiet) { throw 'The PAPPL patch did not apply.' }
 $vcnet = "$source\vcnet"
 Invoke-Tool "$work\nuget.exe" restore "$vcnet\packages.config" -PackagesDirectory "$vcnet\packages" `
     -Source https://api.nuget.org/v3/index.json -NonInteractive

@@ -62,7 +62,7 @@ administrator.
 The program is not signed, so Windows can warn about it. It also works with Windows protected print mode, if you run the
 installer while you are logged in at the computer.
 
-To build it yourself, you need Visual Studio 2022 or its Build Tools, with "Desktop development with C++". Run
+To build it yourself, you need Visual Studio 2022 or its Build Tools, with "Desktop development with C++", and Git. Run
 `powershell -ExecutionPolicy Bypass -File driver\windows\build.ps1`. The result is in `driver\windows\out`. The script also builds
 current versions of zlib, libpng and libjpeg-turbo, and takes about 4 minutes.
 
@@ -74,7 +74,8 @@ current versions of zlib, libpng and libjpeg-turbo, and takes about 4 minutes.
 - Landscape sizes such as 50x25mm are in reading direction. The driver turns them for the print head.
 - The driver connects for each job and releases the printer afterwards. If the printer is off, the job waits.
   If the cover is open, the job also waits.
-- To delete a job that waits, use the web page. On Windows, the queue window shows "Deleting" until the printer is on again.
+- You can delete a job that waits in the print queue of the system, or on the web page. This can take some seconds.
+  After a restart of Windows, you see the waiting jobs only on the web page.
 
 ![Web page with the printing defaults](../docs/images/driver-defaults.png)
 

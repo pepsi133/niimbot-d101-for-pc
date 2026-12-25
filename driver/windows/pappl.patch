@@ -1,0 +1,460 @@
+Save raster jobs to a file before they print, as PAPPL does for all other formats.
+
+PAPPL prints raster jobs straight from the network connection, and answers Send-Document only after the
+job. Windows sends its jobs as raster data. It sends Cancel-Job only after that answer, so a job that was
+deleted while the printer was off stayed "Deleting", and other jobs got the answer "busy".
+
+Also start waiting jobs again after a restart of the server. Before, PAPPL did not find their attributes,
+and a job that was in process blocked the printer.
+
+Also print the waiting jobs in the order in which they came. Before, the newest job was first.
+
+Also correct the reader/writer locks on Windows. They released a write lock as a read lock when another
+thread waited, and a waiting writer blocked new readers, so the server could stop answering. The server
+also does not hold the lock of the printer while it opens the connection.
+
+Also report the printer state reason "connecting-to-device", and clear it after a canceled job.
+
+diff --git a/pappl/job-ipp.c b/pappl/job-ipp.c
+index 335a3e9..da70073 100644
+--- a/pappl/job-ipp.c
++++ b/pappl/job-ipp.c
+@@ -114,38 +114,6 @@ _papplJobCopyDocumentData(
+   cups_array_t	*ra;			// Attributes to send in response
+ 
+ 
+-  // If we have a PWG or Apple raster file, process it directly or return
+-  // server-error-busy...
+-  if (!strcmp(job->format, "image/pwg-raster") || !strcmp(job->format, "image/urf"))
+-  {
+-    _papplRWLockRead(job->printer);
+-
+-    if (job->printer->processing_job)
+-    {
+-      papplClientRespondIPP(client, IPP_STATUS_ERROR_BUSY, "Currently printing another job.");
+-      _papplRWUnlock(job->printer);
+-      goto abort_job;
+-    }
+-    else if (job->printer->hold_new_jobs)
+-    {
+-      papplClientRespondIPP(client, IPP_STATUS_ERROR_NOT_ACCEPTING_JOBS, "Currently holding new jobs.");
+-      _papplRWUnlock(job->printer);
+-      goto abort_job;
+-    }
+-
+-    _papplRWLockWrite(job);
+-
+-    job->state                   = IPP_JSTATE_PENDING;
+-    job->printer->processing_job = job;
+-
+-    _papplRWUnlock(job);
+-    _papplRWUnlock(job->printer);
+-
+-    _papplJobProcessRaster(job, client);
+-
+-    goto complete_job;
+-  }
+-
+   // Create a file for the request data...
+   if ((job->fd = papplJobOpenFile(job, filename, sizeof(filename), client->system->directory, NULL, "w")) < 0)
+   {
+@@ -208,7 +176,8 @@ _papplJobCopyDocumentData(
+ 
+   job->fd = -1;
+ 
+-  complete_job:
++  // Save the filename, so that the job can start again after a restart...
++  _papplSystemConfigChanged(job->system);
+ 
+   // Return the job info...
+   papplClientRespondIPP(client, IPP_STATUS_OK, NULL);
+diff --git a/pappl/job-private.h b/pappl/job-private.h
+index b87de44..e067c8a 100644
+--- a/pappl/job-private.h
++++ b/pappl/job-private.h
+@@ -73,7 +73,7 @@ extern bool		_papplJobFilterPNG(pappl_job_t *job, pappl_device_t *device, void *
+ extern bool		_papplJobHoldNoLock(pappl_job_t *job, const char *username, const char *until, time_t until_time) _PAPPL_PRIVATE;
+ extern void		*_papplJobProcess(pappl_job_t *job) _PAPPL_PRIVATE;
+ extern void		_papplJobProcessIPP(pappl_client_t *client) _PAPPL_PRIVATE;
+-extern void		_papplJobProcessRaster(pappl_job_t *job, pappl_client_t *client) _PAPPL_PRIVATE;
++extern void		_papplJobProcessRaster(pappl_job_t *job) _PAPPL_PRIVATE;
+ extern const char	*_papplJobReasonString(pappl_jreason_t reason) _PAPPL_PRIVATE;
+ extern void		_papplJobReleaseNoLock(pappl_job_t *job, const char *username) _PAPPL_PRIVATE;
+ extern void		_papplJobRemoveFile(pappl_job_t *job) _PAPPL_PRIVATE;
+diff --git a/pappl/job-process.c b/pappl/job-process.c
+index 50407de..c5dd4ec 100644
+--- a/pappl/job-process.c
++++ b/pappl/job-process.c
+@@ -527,6 +527,12 @@ _papplJobProcess(pappl_job_t *job)	// I - Job
+   _pappl_mime_filter_t	*filter;	// Filter for printing
+ 
+ 
++  if (!strcmp(job->format, "image/pwg-raster") || !strcmp(job->format, "image/urf"))
++  {
++    _papplJobProcessRaster(job);
++    return (NULL);
++  }
++
+   // Start processing the job...
+   if (start_job(job))
+   {
+@@ -565,9 +571,9 @@ _papplJobProcess(pappl_job_t *job)	// I - Job
+ 
+ void
+ _papplJobProcessRaster(
+-    pappl_job_t    *job,		// I - Job
+-    pappl_client_t *client)		// I - Client
++    pappl_job_t    *job)		// I - Job
+ {
++  int			fd = -1;	// Job file
+   pappl_printer_t	*printer = job->printer;
+ 					// Printer for job
+   pappl_pr_options_t	*options = NULL;// Job options
+@@ -590,15 +596,13 @@ _papplJobProcessRaster(
+ 
+ 
+   // Start processing the job...
+-  job->streaming = true;
+-
+   if (!start_job(job))
+     goto complete_job;
+ 
+-  // Open the raster stream...
+-  if ((ras = cupsRasterOpenIO((cups_raster_cb_t)httpRead, client->http, CUPS_RASTER_READ)) == NULL)
++  // Open the raster file...
++  if ((fd = open(job->filename, O_RDONLY | O_BINARY)) < 0 || (ras = cupsRasterOpen(fd, CUPS_RASTER_READ)) == NULL)
+   {
+-    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to open raster stream from client - %s", cupsGetErrorString());
++    papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to open raster file - %s", fd < 0 ? strerror(errno) : cupsGetErrorString());
+     job->state = IPP_JSTATE_ABORTED;
+     goto complete_job;
+   }
+@@ -774,7 +778,7 @@ _papplJobProcessRaster(
+         break;
+     }
+ 
+-    if (!job->is_canceled && y < header.cupsHeight && !client->timed_out)
++    if (!job->is_canceled && y < header.cupsHeight)
+     {
+       // Discard excess lines from client...
+       while (y < header.cupsHeight)
+@@ -835,7 +839,7 @@ _papplJobProcessRaster(
+     }
+     else if (y < header.cupsHeight)
+     {
+-      papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to read page from raster stream from client: %s", client->timed_out ? "timed out." : cupsGetErrorString());
++      papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to read page from raster stream from client: %s", cupsGetErrorString());
+       job->state = IPP_JSTATE_ABORTED;
+       break;
+     }
+@@ -857,16 +861,9 @@ _papplJobProcessRaster(
+ 
+   papplJobDeletePrintOptions(options);
+ 
+-  if (httpGetState(client->http) == HTTP_STATE_POST_RECV && !client->timed_out)
+-  {
+-    // Flush excess data...
+-    char	buffer[8192];		// Read buffer
+-
+-    while (httpRead(client->http, buffer, sizeof(buffer)) > 0)
+-      ;				// Read all document data
+-  }
+-
+   cupsRasterClose(ras);
++  if (fd >= 0)
++    close(fd);
+ 
+   finish_job(job);
+   return;
+@@ -1156,6 +1153,11 @@ start_job(pappl_job_t *job)		// I - Job
+   pappl_printer_t *printer = job->printer;
+ 					// Printer
+   bool		first_open = true;	// Is this the first time we try to open the device?
++  bool		is_shutdown = papplSystemIsShutdown(job->system);
++					// Is the system shutting down?
++  char		device_uri[1024];	// Copy of the device URI
++  pappl_device_t *device;		// New device connection
++  int		i;			// Looping var
+ 
+ 
+   // Move the job to the 'processing' state...
+@@ -1184,11 +1186,17 @@ start_job(pappl_job_t *job)		// I - Job
+     }
+   }
+ 
+-  while (!printer->device && !printer->is_deleted && !job->is_canceled && !papplSystemIsShutdown(printer->system))
++  while (!printer->device && !printer->is_deleted && !job->is_canceled && !is_shutdown)
+   {
+-    printer->device = papplDeviceOpen(printer->device_uri, job->name, papplLogDevice, job->system);
++    // Opening can take many seconds, so do not lock out all other requests...
++    papplCopyString(device_uri, printer->device_uri, sizeof(device_uri));
++    _papplRWUnlock(printer);
++    device      = papplDeviceOpen(device_uri, job->name, papplLogDevice, job->system);
++    is_shutdown = papplSystemIsShutdown(job->system);
++    _papplRWLockWrite(printer);
++    printer->device = device;
+ 
+-    if (!printer->device && !printer->is_deleted && !job->is_canceled && !papplSystemIsShutdown(printer->system))
++    if (!printer->device && !printer->is_deleted && !job->is_canceled && !is_shutdown)
+     {
+       // Log that the printer is unavailable then sleep for 5 seconds to retry.
+       if (first_open)
+@@ -1206,12 +1214,16 @@ start_job(pappl_job_t *job)		// I - Job
+       }
+ 
+       _papplRWUnlock(printer);
+-      sleep(5);
++      for (i = 0; i < 5 && !job->is_canceled; i ++)
++        sleep(1);
++      is_shutdown = papplSystemIsShutdown(job->system);
+       _papplRWLockWrite(printer);
+     }
+   }
+ 
+-  if (papplSystemIsShutdown(printer->system))
++  printer->state_reasons &= (pappl_preason_t)~PAPPL_PREASON_CONNECTING_TO_DEVICE;
++
++  if (is_shutdown)
+   {
+     job->state = IPP_JSTATE_PENDING;
+ 
+@@ -1229,10 +1241,9 @@ start_job(pappl_job_t *job)		// I - Job
+   if (printer->device)
+   {
+     // Move the printer to the 'processing' state...
+-    printer->state         = IPP_PSTATE_PROCESSING;
+-    printer->state_reasons &= (pappl_preason_t)~PAPPL_PREASON_CONNECTING_TO_DEVICE;
+-    printer->state_time    = time(NULL);
+-    ret                    = true;
++    printer->state      = IPP_PSTATE_PROCESSING;
++    printer->state_time = time(NULL);
++    ret                 = true;
+   }
+ 
+   _papplSystemAddEventNoLock(printer->system, printer, NULL, PAPPL_EVENT_PRINTER_STATE_CHANGED, NULL);
+diff --git a/pappl/job.c b/pappl/job.c
+index f9efd11..71df6eb 100644
+--- a/pappl/job.c
++++ b/pappl/job.c
+@@ -139,12 +139,6 @@ _papplJobCreate(
+     return (NULL);
+   }
+ 
+-  if (printer->processing_job && format && (!strcmp(format, "image/pwg-raster") || !strcmp(format, "image/urf")))
+-  {
+-    _papplRWUnlock(printer);
+-    return (NULL);
+-  }
+-
+   // Allocate and initialize the job object...
+   if ((job = calloc(1, sizeof(pappl_job_t))) == NULL)
+   {
+@@ -964,6 +958,7 @@ _papplPrinterCheckJobsNoLock(
+     pappl_printer_t *printer)		// I - Printer
+ {
+   pappl_job_t	*job;			// Current job
++  cups_len_t	i;			// Looping var
+ 
+ 
+   papplLogPrinter(printer, PAPPL_LOGLEVEL_DEBUG, "Checking for new jobs to process.");
+@@ -989,10 +984,12 @@ _papplPrinterCheckJobsNoLock(
+     return;
+   }
+ 
+-  // Enumerate the jobs.  Since we have a writer (exclusive) lock, we are the
+-  // only thread enumerating and can use cupsArrayGetFirst/Last...
+-  for (job = (pappl_job_t *)cupsArrayGetFirst(printer->active_jobs); job; job = (pappl_job_t *)cupsArrayGetNext(printer->active_jobs))
++  // Enumerate the jobs from the oldest to the newest, the array has the newest
++  // job first...
++  for (job = NULL, i = cupsArrayGetCount(printer->active_jobs); i > 0; i --, job = NULL)
+   {
++    job = (pappl_job_t *)cupsArrayGetElement(printer->active_jobs, i - 1);
++
+     if (job->state == IPP_JSTATE_HELD && job->hold_until && time(NULL) >= job->hold_until)
+     {
+       // Release job when the hold time arrives...
+diff --git a/pappl/printer-ipp.c b/pappl/printer-ipp.c
+index 5520032..15a9e0b 100644
+--- a/pappl/printer-ipp.c
++++ b/pappl/printer-ipp.c
+@@ -656,7 +656,7 @@ _papplPrinterCopyStateNoLock(
+     {
+       pappl_preason_t	bit;			// Reason bit
+ 
+-      for (bit = PAPPL_PREASON_OTHER; bit <= PAPPL_PREASON_TONER_LOW; bit *= 2)
++      for (bit = PAPPL_PREASON_OTHER; bit <= PAPPL_PREASON_CONNECTING_TO_DEVICE; bit *= 2)
+       {
+         if (printer->state_reasons & bit)
+ 	{
+diff --git a/pappl/system-loadsave.c b/pappl/system-loadsave.c
+index 90cb701..ed85f6a 100644
+--- a/pappl/system-loadsave.c
++++ b/pappl/system-loadsave.c
+@@ -360,14 +360,23 @@ papplSystemLoadState(
+ 	  {
+ 	    // Load the file attributes from the spool directory...
+ 	    int		attr_fd;	// Attribute file descriptor
+-	    char	job_attr_filename[256];
++	    char	job_attr_filename[1024];
+ 					// Attribute filename
+ 	    ipp_attribute_t *attr;	// Attribute
+ 
+-	    if ((attr_fd = papplJobOpenFile(job, job_attr_filename, sizeof(job_attr_filename), system->directory, "ipp", "r")) < 0)
++	    char	*ext;		// Filename extension
++
++	    // The spool directory can have a new name, so look next to the job file...
++	    papplCopyString(job_attr_filename, job->filename ? job->filename : "", sizeof(job_attr_filename));
++	    if ((ext = strrchr(job_attr_filename, '.')) != NULL)
++	      papplCopyString(ext, ".ipp", sizeof(job_attr_filename) - (size_t)(ext - job_attr_filename));
++
++	    if (!ext || (attr_fd = open(job_attr_filename, O_RDONLY | O_BINARY)) < 0)
+ 	    {
+-	      if (errno != ENOENT)
+-		papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unable to open file for job attributes: '%s'.", job_attr_filename);
++	      papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unable to open file for job attributes: '%s'.", job_attr_filename);
++	      job->state     = IPP_JSTATE_ABORTED;
++	      job->completed = time(NULL);
++	      cupsArrayAdd(printer->completed_jobs, job);
+ 	      continue;
+ 	    }
+ 
+@@ -387,10 +396,16 @@ papplSystemLoadState(
+ 	    if (!job->filename || stat(job->filename, &jobbuf))
+ 	    {
+ 	      // If file removed, then set job state to aborted...
+-	      job->state = IPP_JSTATE_ABORTED;
++	      job->state     = IPP_JSTATE_ABORTED;
++	      job->completed = time(NULL);
++	      cupsArrayAdd(printer->completed_jobs, job);
+ 	    }
+ 	    else
+ 	    {
++	      // Start an interrupted job again...
++	      if (job->state == IPP_JSTATE_PROCESSING)
++		job->state = IPP_JSTATE_PENDING;
++
+ 	      // Add the job to printer active jobs array...
+ 	      cupsArrayAdd(printer->active_jobs, job);
+ 	    }
+diff --git a/pappl/system.c b/pappl/system.c
+index 7596f06..219e2f0 100644
+--- a/pappl/system.c
++++ b/pappl/system.c
+@@ -548,6 +548,11 @@ papplSystemRun(pappl_system_t *system)	// I - System
+   {
+     printer = (pappl_printer_t *)cupsArrayGetElement(system->printers, i);
+ 
++    // Start the jobs that waited when the server stopped...
++    _papplRWLockWrite(printer);
++    _papplPrinterCheckJobsNoLock(printer);
++    _papplRWUnlock(printer);
++
+     // Advertise via DNS-SD as needed...
+     _papplRWLockRead(printer);
+ 
+diff --git a/pappl/win32-pthread.c b/pappl/win32-pthread.c
+index 66025cd..91547d6 100644
+--- a/pappl/win32-pthread.c
++++ b/pappl/win32-pthread.c
+@@ -350,7 +350,10 @@ pthread_rwlock_init(
+ 
+   (void)attr;
+ 
+-  InitializeSRWLock(rw);
++  InitializeSRWLock(&rw->lock);
++  InitializeConditionVariable(&rw->cond);
++  rw->readers = 0;
++  rw->writer  = false;
+ 
+   return (0);
+ }
+@@ -359,6 +362,9 @@ pthread_rwlock_init(
+ //
+ // 'pthread_rwlock_rdlock()' - Obtain a reader lock.
+ //
++// Note: As on Linux, a reader does not wait for a waiting writer.  PAPPL needs
++// this, because threads take the system and printer locks in different orders.
++//
+ 
+ int					// O - 0 on success or errno on error
+ pthread_rwlock_rdlock(
+@@ -367,7 +373,11 @@ pthread_rwlock_rdlock(
+   if (!rw)
+     return (EINVAL);
+ 
+-  AcquireSRWLockShared(rw);
++  AcquireSRWLockExclusive(&rw->lock);
++  while (rw->writer)
++    SleepConditionVariableSRW(&rw->cond, &rw->lock, INFINITE, 0);
++  rw->readers ++;
++  ReleaseSRWLockExclusive(&rw->lock);
+ 
+   return (0);
+ }
+@@ -381,18 +391,17 @@ int					// O - 0 on success or errno on error
+ pthread_rwlock_unlock(
+     pthread_rwlock_t *rw)		// I - Reader/writer lock
+ {
+-  void	*val;				// Lock value
+-
+-
+   if (!rw)
+     return (EINVAL);
+ 
+-  val = *(void **)rw;
+-
+-  if (val == (void *)1)
+-    ReleaseSRWLockExclusive(rw);
+-  else
+-    ReleaseSRWLockShared(rw);
++  AcquireSRWLockExclusive(&rw->lock);
++  if (rw->writer)
++    rw->writer = false;
++  else if (rw->readers > 0)
++    rw->readers --;
++  if (!rw->readers)
++    WakeAllConditionVariable(&rw->cond);
++  ReleaseSRWLockExclusive(&rw->lock);
+ 
+   return (0);
+ }
+@@ -409,7 +418,11 @@ pthread_rwlock_wrlock(
+   if (!rw)
+     return (EINVAL);
+ 
+-  AcquireSRWLockExclusive(rw);
++  AcquireSRWLockExclusive(&rw->lock);
++  while (rw->writer || rw->readers)
++    SleepConditionVariableSRW(&rw->cond, &rw->lock, INFINITE, 0);
++  rw->writer = true;
++  ReleaseSRWLockExclusive(&rw->lock);
+ 
+   return (0);
+ }
+diff --git a/pappl/win32-pthread.h b/pappl/win32-pthread.h
+index d022e49..7d2967a 100644
+--- a/pappl/win32-pthread.h
++++ b/pappl/win32-pthread.h
+@@ -10,6 +10,7 @@
+ #ifndef _PAPPL_WIN32_PTHREAD_H_
+ #  define _PAPPL_WIN32_PTHREAD_H_
+ #  include <process.h>
++#  include <stdbool.h>
+ #  include <windows.h>
+ 
+ 
+@@ -35,7 +36,13 @@ typedef CONDITION_VARIABLE pthread_cond_t;
+ 					// Condition variable
+ typedef CRITICAL_SECTION pthread_mutex_t;
+ 					// Mutual exclusion lock
+-typedef SRWLOCK pthread_rwlock_t;	// Reader/writer lock
++typedef struct				// Reader/writer lock
++{
++  SRWLOCK		lock;			// Lock for the values below
++  CONDITION_VARIABLE	cond;			// Signaled when the lock gets free
++  int			readers;		// Number of readers
++  bool			writer;			// Is there a writer?
++} pthread_rwlock_t;
+ 
+ 
+ //

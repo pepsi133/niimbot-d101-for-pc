@@ -1,0 +1,2 @@
+# Git on Windows must not change the line ends, or the patch does not apply.
+*.patch -text
